@@ -867,6 +867,93 @@ async function confirmDeleteAllChannels(message) {
   }
 }
 
+// حذف جميع الرتب التي يستطيع البوت إدارتها مع تأكيد
+const pendingRoleDeletions = new Map();
+
+async function requestDeleteAllRoles(message) {
+  if (!isAdmin(message)) return safeReply(message, "❌ الأمر للإدارة فقط.");
+  if (!botCanManageRoles(message)) return safeReply(message, "❌ البوت يحتاج صلاحية إدارة الرتب.");
+
+  try {
+    await message.guild.roles.fetch();
+    const botMember = await message.guild.members.fetchMe();
+    const deletableRoles = message.guild.roles.cache.filter(role =>
+      role.id !== message.guild.id &&
+      !role.managed &&
+      role.position < botMember.roles.highest.position
+    );
+
+    if (!deletableRoles.size) {
+      return safeReply(message, "ما فيش رتب يقدر البوت يحذفها. تأكد إن رتبة البوت أعلى من الرتب المستهدفة.");
+    }
+
+    const key = `${message.guild.id}:${message.author.id}`;
+    pendingRoleDeletions.set(key, { expiresAt: Date.now() + DELETE_CONFIRM_TIMEOUT });
+
+    return safeReply(
+      message,
+      `⚠️ **تأكيد حذف جميع الرتب!**\\n\\n` +
+      `سيتم حذف **${deletableRoles.size}** رتبة يقدر البوت يتحكم فيها فقط.\\n` +
+      `لن يتم حذف @everyone أو رتب البوتات والتكاملات أو الرتب الأعلى من رتبة البوت.\\n\\n` +
+      `للتأكيد اكتب خلال 30 ثانية:\\n` +
+      `\\`${PREFIX}تأكيد حذف كل الرتب\\`\\n\\n` +
+      `لإلغاء العملية، لا تكتب أمر التأكيد.`
+    );
+  } catch (error) {
+    console.error("Request delete roles error:", error);
+    return safeReply(message, "❌ تعذر جلب رتب السيرفر.");
+  }
+}
+
+async function confirmDeleteAllRoles(message) {
+  if (!isAdmin(message)) return safeReply(message, "❌ الأمر للإدارة فقط.");
+  if (!botCanManageRoles(message)) return safeReply(message, "❌ البوت يحتاج صلاحية إدارة الرتب.");
+
+  const key = `${message.guild.id}:${message.author.id}`;
+  const pending = pendingRoleDeletions.get(key);
+
+  if (!pending || Date.now() > pending.expiresAt) {
+    pendingRoleDeletions.delete(key);
+    return safeReply(message, `❌ ما فيش طلب حذف نشط. اكتب \\`${PREFIX}حدف كل رتب\\` أولاً.`);
+  }
+
+  pendingRoleDeletions.delete(key);
+  const guild = message.guild;
+  let deleted = 0;
+  let failed = 0;
+
+  try {
+    await guild.roles.fetch();
+    const botMember = await guild.members.fetchMe();
+    const roles = [...guild.roles.cache.values()].filter(role =>
+      role.id !== guild.id &&
+      !role.managed &&
+      role.position < botMember.roles.highest.position
+    );
+
+    for (const role of roles) {
+      try {
+        await role.delete(`All manageable roles deleted by ${message.author.tag}`);
+        deleted++;
+      } catch (error) {
+        console.error(`Failed to delete role ${role.name}:`, error);
+        failed++;
+      }
+    }
+  } catch (error) {
+    console.error("Delete all roles error:", error);
+    return safeReply(message, "❌ تعذر جلب الرتب أو بدء عملية الحذف.");
+  }
+
+  return safeReply(
+    message,
+    `🗑️ **انتهت عملية حذف الرتب**\\n\\n` +
+    `🟢 تم حذف: **${deleted}** رتبة\\n` +
+    `🔴 فشل الحذف: **${failed}** رتبة\\n` +
+    `🔒 الرتب الأعلى من رتبة البوت والرتب المحمية لم يتم حذفها.`
+  );
+}
+
 // الذكاء الاصطناعي
 const recentChat = new Map();
 const chatCooldowns = new Map();
@@ -1121,6 +1208,14 @@ client.on(Events.MessageCreate, async message => {
       return confirmDeleteAllChannels(message);
     }
 
+    if (content === `${PREFIX}حدف كل رتب`) {
+      return requestDeleteAllRoles(message);
+    }
+
+    if (content === `${PREFIX}تأكيد حذف كل الرتب`) {
+      return confirmDeleteAllRoles(message);
+    }
+
     if (await handleQuizAnswer(message)) return;
 
     if (content.startsWith(`${PREFIX}حصر ذكاء اصطناعي`)) {
@@ -1190,7 +1285,9 @@ client.on(Events.MessageCreate, async message => {
         `**الرولات:**\n` +
         `\`${PREFIX}نسخ رولات\` — نسخ الرولات إلى ملف\n` +
         `\`${PREFIX}انشاء رولات\` — إنشاء الرولات من الملف\n` +
-        `\`${PREFIX}رول لي كل @رتبة\` — إعطاء رتبة لجميع الأعضاء\n\n` +
+        `\`${PREFIX}رول لي كل @رتبة\` — إعطاء رتبة لجميع الأعضاء\n` +
+        `\`${PREFIX}حدف كل رتب\` — طلب حذف الرتب التي تحت رتبة البوت\n` +
+        `\`${PREFIX}تأكيد حذف كل الرتب\` — تأكيد حذف الرتب\n\n` +
         `**الرومات:**\n` +
         `\`${PREFIX}نسخ رومات\` — نسخ الرومات إلى ملف\n` +
         `\`${PREFIX}انشاء رومات\` — إنشاء الرومات من الملف\n` +
