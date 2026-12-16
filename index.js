@@ -892,11 +892,11 @@ async function requestDeleteAllRoles(message) {
 
     return safeReply(
       message,
-      `⚠️ **تأكيد حذف جميع الرتب!**\\n\\n` +
-      `سيتم حذف **${deletableRoles.size}** رتبة يقدر البوت يتحكم فيها فقط.\\n` +
-      `لن يتم حذف @everyone أو رتب البوتات والتكاملات أو الرتب الأعلى من رتبة البوت.\\n\\n` +
-      `للتأكيد اكتب خلال 30 ثانية:\\n` +
-      `\\`${PREFIX}تأكيد حذف كل الرتب\\`\\n\\n` +
+      `⚠️ **تأكيد حذف جميع الرتب!**\n\n` +
+      `سيتم حذف **${deletableRoles.size}** رتبة يقدر البوت يتحكم فيها فقط.\n` +
+      `لن يتم حذف @everyone أو رتب البوتات والتكاملات أو الرتب الأعلى من رتبة البوت.\n\n` +
+      `للتأكيد اكتب خلال 30 ثانية:\n` +
+      `\`${PREFIX}تأكيد حذف كل الرتب\`\n\n` +
       `لإلغاء العملية، لا تكتب أمر التأكيد.`
     );
   } catch (error) {
@@ -914,7 +914,7 @@ async function confirmDeleteAllRoles(message) {
 
   if (!pending || Date.now() > pending.expiresAt) {
     pendingRoleDeletions.delete(key);
-    return safeReply(message, `❌ ما فيش طلب حذف نشط. اكتب \\`${PREFIX}حدف كل رتب\\` أولاً.`);
+    return safeReply(message, `❌ ما فيش طلب حذف نشط. اكتب \`${PREFIX}حدف كل رتب\` أولاً.`);
   }
 
   pendingRoleDeletions.delete(key);
@@ -947,9 +947,9 @@ async function confirmDeleteAllRoles(message) {
 
   return safeReply(
     message,
-    `🗑️ **انتهت عملية حذف الرتب**\\n\\n` +
-    `🟢 تم حذف: **${deleted}** رتبة\\n` +
-    `🔴 فشل الحذف: **${failed}** رتبة\\n` +
+    `🗑️ **انتهت عملية حذف الرتب**\n\n` +
+    `🟢 تم حذف: **${deleted}** رتبة\n` +
+    `🔴 فشل الحذف: **${failed}** رتبة\n` +
     `🔒 الرتب الأعلى من رتبة البوت والرتب المحمية لم يتم حذفها.`
   );
 }
