@@ -7,7 +7,13 @@ const {
   Events,
   PermissionsBitField,
   AttachmentBuilder,
-  ChannelType
+  ChannelType,
+  ActionRowBuilder,
+  ButtonBuilder,
+  ButtonStyle,
+  ModalBuilder,
+  TextInputBuilder,
+  TextInputStyle
 } = require("discord.js");
 
 const { GoogleGenAI } = require("@google/genai");
@@ -1172,6 +1178,26 @@ client.on(Events.MessageCreate, async message => {
   try {
     const content = message.content.trim();
 
+
+    // إرسال رسالة باسم البوت عبر نافذة كتابة
+    if (content === `${PREFIX}تحدث باسم بوت`) {
+      if (!isAdmin(message)) {
+        return safeReply(message, "❌ الأمر هذا للإدارة فقط.");
+      }
+
+      const button = new ButtonBuilder()
+        .setCustomId(`bot_speak_open:${message.author.id}:${message.channel.id}`)
+        .setLabel("اكتب رسالة البوت")
+        .setStyle(ButtonStyle.Primary);
+
+      const row = new ActionRowBuilder().addComponents(button);
+
+      return message.channel.send({
+        content: "🤖 اضغط الزر لكتابة الرسالة التي تريد من البوت إرسالها في هذا الروم.",
+        components: [row]
+      });
+    }
+
     if (content === `${PREFIX}نسخ رولات`) {
       return copyRoles(message);
     }
@@ -1338,6 +1364,93 @@ client.on(Events.MessageCreate, async message => {
     }
   } catch (error) {
     console.error("Message handler error:", error);
+  }
+});
+
+
+// التفاعل مع زر ونافذة أمر تحدث باسم بوت
+client.on(Events.InteractionCreate, async interaction => {
+  try {
+    if (interaction.isButton() && interaction.customId.startsWith("bot_speak_open:")) {
+      const [, ownerId, channelId] = interaction.customId.split(":");
+
+      if (interaction.user.id !== ownerId) {
+        return interaction.reply({
+          content: "❌ الزر هذا مش مخصص ليك.",
+          ephemeral: true
+        });
+      }
+
+      const modal = new ModalBuilder()
+        .setCustomId(`bot_speak_modal:${ownerId}:${channelId}`)
+        .setTitle("تحدث باسم البوت");
+
+      const input = new TextInputBuilder()
+        .setCustomId("bot_speak_text")
+        .setLabel("اكتب الرسالة التي تريد إرسالها")
+        .setStyle(TextInputStyle.Paragraph)
+        .setPlaceholder("اكتب كلامك هنا...")
+        .setRequired(true)
+        .setMaxLength(2000);
+
+      modal.addComponents(
+        new ActionRowBuilder().addComponents(input)
+      );
+
+      return interaction.showModal(modal);
+    }
+
+    if (interaction.isModalSubmit() && interaction.customId.startsWith("bot_speak_modal:")) {
+      const [, ownerId, channelId] = interaction.customId.split(":");
+
+      if (interaction.user.id !== ownerId) {
+        return interaction.reply({
+          content: "❌ النافذة هذه مش مخصصة ليك.",
+          ephemeral: true
+        });
+      }
+
+      if (!interaction.memberPermissions?.has(PermissionsBitField.Flags.Administrator)) {
+        return interaction.reply({
+          content: "❌ الأمر هذا للإدارة فقط.",
+          ephemeral: true
+        });
+      }
+
+      const text = interaction.fields.getTextInputValue("bot_speak_text").trim();
+      if (!text) {
+        return interaction.reply({
+          content: "❌ اكتب رسالة قبل الإرسال.",
+          ephemeral: true
+        });
+      }
+
+      const channel = await interaction.guild?.channels.fetch(channelId).catch(() => null);
+      if (!channel || !channel.isTextBased() || typeof channel.send !== "function") {
+        return interaction.reply({
+          content: "❌ الروم الأصلي مش موجود أو مش روم كتابي.",
+          ephemeral: true
+        });
+      }
+
+      await channel.send({
+        content: text,
+        allowedMentions: { parse: [] }
+      });
+
+      return interaction.reply({
+        content: "✅ تم إرسال رسالتك باسم البوت في نفس الروم.",
+        ephemeral: true
+      });
+    }
+  } catch (error) {
+    console.error("Bot speak interaction error:", error);
+    if (interaction.isRepliable() && !interaction.replied && !interaction.deferred) {
+      await interaction.reply({
+        content: "❌ صار خطأ أثناء إرسال الرسالة.",
+        ephemeral: true
+      }).catch(() => {});
+    }
   }
 });
 
