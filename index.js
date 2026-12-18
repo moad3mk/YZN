@@ -704,6 +704,97 @@ async function createChannels(message) {
   }
 }
 
+// نسخ وإنشاء تعبيرات السيرفر: الإيموجيات والستيكرات
+const EXPRESSIONS_CODE_PREFIX = "MOAD_EXPRESSIONS_V1:";
+const MAX_EXPRESSION_FILE_SIZE = 8 * 1024 * 1024;
+
+function encodeExpressions(emojis, stickers) {
+  return EXPRESSIONS_CODE_PREFIX + Buffer.from(JSON.stringify({ version: 1, emojis, stickers }), "utf8").toString("base64url");
+}
+
+function decodeExpressions(code) {
+  const clean = String(code || "").replace(/^```(?:txt|text)?\s*/i, "").replace(/\s*```$/, "").trim();
+  if (!clean.startsWith(EXPRESSIONS_CODE_PREFIX)) throw new Error("ملف التعبيرات غير صحيح.");
+  let payload;
+  try { payload = JSON.parse(Buffer.from(clean.slice(EXPRESSIONS_CODE_PREFIX.length), "base64url").toString("utf8")); }
+  catch { throw new Error("تعذر قراءة ملف التعبيرات."); }
+  if (payload.version !== 1 || !Array.isArray(payload.emojis) || !Array.isArray(payload.stickers) || payload.emojis.length > 500 || payload.stickers.length > 100) {
+    throw new Error("بيانات التعبيرات غير صالحة.");
+  }
+  for (const item of payload.emojis) {
+    if (typeof item.name !== "string" || !/^[\w-]{2,32}$/.test(item.name) || typeof item.url !== "string" || !item.url.startsWith("https://")) throw new Error("بيانات أحد الإيموجيات غير صالحة.");
+  }
+  for (const item of payload.stickers) {
+    if (typeof item.name !== "string" || !item.name.trim() || item.name.length > 30 || typeof item.url !== "string" || !item.url.startsWith("https://") || typeof item.tags !== "string" || !item.tags.trim()) throw new Error("بيانات أحد الستيكرات غير صالحة.");
+  }
+  return payload;
+}
+
+function botCanManageExpressions(message) {
+  return message.guild.members.me?.permissions.has(PermissionsBitField.Flags.ManageGuildExpressions);
+}
+
+async function downloadExpression(url) {
+  const response = await fetch(url);
+  if (!response.ok) throw new Error("تعذر تحميل ملف التعبير.");
+  const buffer = Buffer.from(await response.arrayBuffer());
+  if (!buffer.length || buffer.length > MAX_EXPRESSION_FILE_SIZE) throw new Error("حجم ملف التعبير أكبر من الحد المسموح.");
+  return buffer;
+}
+
+async function copyExpressions(message) {
+  if (!isAdmin(message)) return safeReply(message, "❌ الأمر للإدارة فقط.");
+  if (!botCanManageExpressions(message)) return safeReply(message, "❌ البوت يحتاج صلاحية إدارة التعبيرات (الإيموجيات والستيكرات).");
+  try {
+    const emojis = await message.guild.emojis.fetch();
+    const stickers = await message.guild.stickers.fetch();
+    const emojiData = emojis.map(e => ({ name: e.name, animated: Boolean(e.animated), url: e.imageURL({ extension: e.animated ? "gif" : "png", size: 1024 }) }));
+    const stickerData = stickers.map(st => ({ name: st.name, description: st.description || "", tags: st.tags || st.name, format: st.format, url: st.url }));
+    if (!emojiData.length && !stickerData.length) return safeReply(message, "ما لقيتش إيموجيات أو ستيكرات في السيرفر.");
+    const code = encodeExpressions(emojiData, stickerData);
+    const file = new AttachmentBuilder(Buffer.from(code, "utf8"), { name: "expressions-code.txt" });
+    return safeReply(message, { content: "✅ تم نسخ التعبيرات.\n😀 الإيموجيات: **" + emojiData.length + "**\n🏷️ الستيكرات: **" + stickerData.length + "**\n📎 احتفظ بالملف وارفقه مع أمر الإنشاء في السيرفر الثاني.", files: [file] });
+  } catch (error) {
+    console.error("Copy expressions error:", error);
+    return safeReply(message, "❌ فشل نسخ التعبيرات: " + error.message);
+  }
+}
+
+async function createExpressions(message) {
+  if (!isAdmin(message)) return safeReply(message, "❌ الأمر للإدارة فقط.");
+  if (!botCanManageExpressions(message)) return safeReply(message, "❌ البوت يحتاج صلاحية إدارة التعبيرات (الإيموجيات والستيكرات).");
+  try {
+    const code = await readAttachedCode(message, PREFIX + "إنشاء تعبيرات السيرفر");
+    if (!code) return safeReply(message, "📎 أرفق ملف expressions-code.txt مع الأمر: " + PREFIX + "إنشاء تعبيرات السيرفر");
+    const payload = decodeExpressions(code);
+    await safeReply(message, "⏳ جاري إنشاء " + payload.emojis.length + " إيموجي و" + payload.stickers.length + " ستيكر...");
+    let emojiCreated = 0, emojiFailed = 0, stickerCreated = 0, stickerFailed = 0;
+    const failedNames = [];
+    for (const item of payload.emojis) {
+      try {
+        const buffer = await downloadExpression(item.url);
+        await message.guild.emojis.create({ attachment: buffer, name: item.name, reason: "Expression import by " + message.author.tag });
+        emojiCreated++;
+      } catch (error) { console.error("Emoji import failed (" + item.name + "):", error); emojiFailed++; failedNames.push("😀 " + item.name); }
+    }
+    for (const item of payload.stickers) {
+      try {
+        const buffer = await downloadExpression(item.url);
+        const ext = Number(item.format) === 3 ? "json" : (Number(item.format) === 4 ? "gif" : "png");
+        await message.guild.stickers.create({ file: { attachment: buffer, name: item.name.replace(/[^\w-]/g, "_") + "." + ext }, name: item.name.slice(0, 30), description: String(item.description || "").slice(0, 100), tags: String(item.tags || item.name).slice(0, 200), reason: "Expression import by " + message.author.tag });
+        stickerCreated++;
+      } catch (error) { console.error("Sticker import failed (" + item.name + "):", error); stickerFailed++; failedNames.push("🏷️ " + item.name); }
+    }
+    let result = "✅ **انتهى إنشاء تعبيرات السيرفر**\n😀 الإيموجيات: نجح **" + emojiCreated + "** | فشل **" + emojiFailed + "**\n🏷️ الستيكرات: نجح **" + stickerCreated + "** | فشل **" + stickerFailed + "**";
+    if (failedNames.length) result += "\n\n**العناصر التي لم يتم إنشاؤها:**\n" + failedNames.slice(0, 15).join("\n");
+    result += "\n\nملاحظة: حدود السيرفر وصيغ الملفات وصلاحيات ديسكورد قد تمنع إنشاء بعض العناصر.";
+    return safeReply(message, result);
+  } catch (error) {
+    console.error("Create expressions error:", error);
+    return safeReply(message, "❌ " + error.message);
+  }
+}
+
 // إعطاء رتبة لجميع الأعضاء
 async function giveRoleToEveryone(message) {
   if (!isAdmin(message)) {
@@ -1198,6 +1289,14 @@ client.on(Events.MessageCreate, async message => {
       });
     }
 
+    if (content === PREFIX + "نسخ تعبيرات السيرفر") {
+      return copyExpressions(message);
+    }
+
+    if (content === PREFIX + "إنشاء تعبيرات السيرفر" || content.startsWith(PREFIX + "إنشاء تعبيرات السيرفر ")) {
+      return createExpressions(message);
+    }
+
     if (content === `${PREFIX}نسخ رولات`) {
       return copyRoles(message);
     }
@@ -1308,6 +1407,9 @@ client.on(Events.MessageCreate, async message => {
         `\`${PREFIX}مسابقة\` — بدء مسابقة\n` +
         `\`${PREFIX}نقاط\` — نقاطك\n` +
         `\`${PREFIX}توب\` — أفضل المشاركين\n\n` +
+        `**التعبيرات:**\n` +
+        `\`${PREFIX}نسخ تعبيرات السيرفر\` — نسخ الإيموجيات والستيكرات إلى ملف\n` +
+        `\`${PREFIX}إنشاء تعبيرات السيرفر\` — إنشاء الإيموجيات والستيكرات من الملف\n\n` +
         `**الرولات:**\n` +
         `\`${PREFIX}نسخ رولات\` — نسخ الرولات إلى ملف\n` +
         `\`${PREFIX}انشاء رولات\` — إنشاء الرولات من الملف\n` +
